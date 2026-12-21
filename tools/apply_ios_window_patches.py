@@ -142,6 +142,74 @@ edit(
 {""",
 )
 
+print("4b. keep running while visible but unfocused")
+# A scene that is merely inactive is what a share of the screen looks like while
+# the other app has focus. Pausing there froze the picture and paused playback
+# the moment the other app was touched. The system only forbids drawing once the
+# scene is in the background, so do the pausing there instead. This block is
+# identical in upstream's scene delegate and in the port for older branches.
+edit(
+    IOS + "XBMCApplication.mm",
+    """- (void)sceneWillResignActive:(UIScene*)scene
+{
+  PRINT_SIGNATURE();
+
+  [g_xbmcController pauseAnimation];
+  [g_xbmcController becomeInactive];
+}
+
+- (void)sceneDidBecomeActive:(UIScene*)scene
+{
+  PRINT_SIGNATURE();
+
+  [g_xbmcController resumeAnimation];
+  [g_xbmcController enterForeground];
+}
+
+- (void)sceneDidEnterBackground:(UIScene*)scene
+{
+  PRINT_SIGNATURE();
+
+  if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground)
+  {
+    // the app is turn into background, not in by screen lock which has app state inactive.
+    [g_xbmcController enterBackground];
+  }
+}""",
+    """- (void)sceneWillEnterForeground:(UIScene*)scene
+{
+  PRINT_SIGNATURE();
+
+  [g_xbmcController resumeAnimation];
+}
+
+- (void)sceneDidBecomeActive:(UIScene*)scene
+{
+  PRINT_SIGNATURE();
+
+  [g_xbmcController resumeAnimation];
+  [g_xbmcController enterForeground];
+}
+
+- (void)sceneDidEnterBackground:(UIScene*)scene
+{
+  PRINT_SIGNATURE();
+
+  // Stop drawing before this returns: the system does not allow it once the
+  // scene is in the background. Resigning active is not enough of a reason,
+  // that is also what sharing the screen looks like while the other app has
+  // focus, and Kodi should keep playing through that.
+  [g_xbmcController pauseAnimation];
+
+  if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground)
+  {
+    // the app is turn into background, not in by screen lock which has app state inactive.
+    [g_xbmcController becomeInactive];
+    [g_xbmcController enterBackground];
+  }
+}""",
+)
+
 print("5. the windowing system entry point")
 edit(
     WIN + "WinSystemIOS.h",
