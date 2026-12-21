@@ -1,0 +1,185 @@
+name: build-ios
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "upstream branch to build"
+        default: "master"
+      pr:
+        description: "upstream PR to merge (UIScene adoption)"
+        default: "30958"
+      xcode:
+        description: "Xcode version to build with"
+        default: "27.1"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 350
+    env:
+      BASE_REF: ${{ github.event.inputs.base_ref || 'master' }}
+      PR: ${{ github.event.inputs.pr || '30958' }}
+      XCODE: ${{ github.event.inputs.xcode || '27.1' }}
+    steps:
+      - name: Select Xcode and report the SDK
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_${XCODE}.app"
+          xcodebuild -version
+          echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "cores: $(sysctl -n hw.ncpu)"
+
+      - name: Fetch Kodi and merge the UIScene PR
+        run: |
+          set -euxo pipefail
+          git clone --filter=blob:none --branch "$BASE_REF" https://github.com/xbmc/xbmc kodi
+          cd kodi
+          git config user.name  "ci"
+          git config user.email "ci@users.noreply.github.com"
+          echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          git fetch origin "pull/${PR}/head:pr"
+          echo "PR_SHA=$(git rev-parse pr)" >> "$GITHUB_ENV"
+          git merge --no-edit pr
+          git log --oneline -6
+
+      - name: Cache built dependencies
+        id: depcache
+        uses: actions/cache@v4
+        with:
+          path: /Users/Shared/xbmc-depends
+          key: depends-${{ runner.os }}-xcode${{ github.event.inputs.xcode || '27.1' }}-${{ env.BASE_SHA }}-${{ env.PR_SHA }}
+          restore-keys: |
+            depends-${{ runner.os }}-xcode${{ github.event.inputs.xcode || '27.1' }}-
+
+      - name: Build tools and dependencies
+        run: |
+          set -euo pipefail
+          cd kodi/tools/depends
+          ./bootstrap
+          ./configure --host=aarch64-apple-darwin --with-platform=ios --enable-debug=no
+          if ! make -j"$(sysctl -n hw.ncpu)" > "$GITHUB_WORKSPACE/depends.log" 2>&1; then
+            echo "::group::last 400 lines of depends.log"; tail -400 "$GITHUB_WORKSPACE/depends.log"; echo "::endgroup::"
+            echo "retrying single threaded to surface the real error"
+            make > "$GITHUB_WORKSPACE/depends-retry.log" 2>&1 || {
+              echo "::group::last 400 lines of depends-retry.log"; tail -400 "$GITHUB_WORKSPACE/depends-retry.log"; echo "::endgroup::"; exit 1; }
+          fi
+          tail -5 "$GITHUB_WORKSPACE/depends.log" || true
+          ls -l /Users/Shared/xbmc-depends
+
+      - name: Generate the Xcode project
+        run: |
+          set -euo pipefail
+          make -C kodi/tools/depends/target/cmakebuildsys BUILD_DIR="$GITHUB_WORKSPACE/kodi-build" \
+            > "$GITHUB_WORKSPACE/cmake.log" 2>&1 || { tail -200 "$GITHUB_WORKSPACE/cmake.log"; exit 1; }
+          tail -20 "$GITHUB_WORKSPACE/cmake.log"
+
+      - name: Build Kodi
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kodi-build"
+          if ! xcodebuild -config Release -jobs "$(sysctl -n hw.ncpu)" > "$GITHUB_WORKSPACE/xcodebuild.log" 2>&1; then
+            echo "::group::errors"; grep -nE "error:|fatal error:|\*\* BUILD FAILED" "$GITHUB_WORKSPACE/xcodebuild.log" | head -60; echo "::endgroup::"
+            echo "::group::tail"; tail -200 "$GITHUB_WORKSPACE/xcodebuild.log"; echo "::endgroup::"
+            exit 1
+          fi
+          tail -5 "$GITHUB_WORKSPACE/xcodebuild.log"
+
+      - name: Package the unsigned IPA
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/kodi-build"
+          xcodebuild -target ipa -config Release > "$GITHUB_WORKSPACE/ipa.log" 2>&1 || { tail -200 "$GITHUB_WORKSPACE/ipa.log"; exit 1; }
+          find "$GITHUB_WORKSPACE/kodi-build/tools/darwin/packaging/darwin_embedded" -name "*.ipa" -print
+
+      - name: Verify the SDK stamp and scene adoption
+        run: |
+          set -euo pipefail
+          IPA="$(find "$GITHUB_WORKSPACE/kodi-build/tools/darwin/packaging/darwin_embedded" -name '*.ipa' | head -1)"
+          echo "IPA=$IPA" >> "$GITHUB_ENV"
+          work="$RUNNER_TEMP/verify"; rm -rf "$work"; mkdir -p "$work"
+          unzip -q "$IPA" -d "$work"
+          APP="$(find "$work/Payload" -maxdepth 1 -name '*.app' | head -1)"
+          echo "::group::load command"
+          vtool -show-build "$APP/Kodi" | sed -n '1,20p'
+          echo "::endgroup::"
+          echo "::group::Info.plist keys"
+          plutil -extract DTSDKName        raw "$APP/Info.plist"
+          plutil -extract MinimumOSVersion raw "$APP/Info.plist"
+          plutil -p "$APP/Info.plist" | grep -A12 UIApplicationSceneManifest || echo "NO SCENE MANIFEST"
+          echo "::endgroup::"
+          sdk="$(vtool -show-build "$APP/Kodi" | awk '/^ *sdk /{print $2; exit}')"
+          echo "built against SDK: $sdk"
+          case "$sdk" in
+            27.*) echo "ok: linked against the iOS 27 SDK" ;;
+            *) echo "::error::expected an iOS 27.x SDK stamp, got '$sdk'"; exit 1 ;;
+          esac
+          if ! plutil -p "$APP/Info.plist" | grep -q UIApplicationSceneManifest; then
+            echo "::error::no UIApplicationSceneManifest: this build would trap at launch on iOS 27"
+            exit 1
+          fi
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs
+          path: |
+            depends.log
+            depends-retry.log
+            cmake.log
+            xcodebuild.log
+            ipa.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Upload the IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kodi-ios-ipa
+          path: kodi-build/tools/darwin/packaging/darwin_embedded/*.ipa
+          retention-days: 30
+
+      - name: Publish the IPA to a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          base="$(basename "$IPA")"
+          stamped="${base%.ipa}-sdk27.1-uiscene.ipa"
+          cp "$IPA" "$RUNNER_TEMP/$stamped"
+          tag="ios-$(date -u +%Y%m%d-%H%M%S)"
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            echo "Unsigned Kodi for iOS, built to run full screen on iPhone Duo."
+            echo
+            echo "Sign this with your usual signing tool before installing. It is unsigned on purpose."
+            echo
+            echo "## What this is"
+            echo
+            echo "- upstream \`xbmc/xbmc\` \`$BASE_REF\` at \`$BASE_SHA\`"
+            echo "- merged with upstream PR #$PR (adopt the UIScene lifecycle), head \`$PR_SHA\`"
+            echo "- built with Xcode $XCODE against the iOS $(xcrun --sdk iphoneos --show-sdk-version) SDK"
+            echo "- sha256: \`$(shasum -a 256 "$RUNNER_TEMP/$stamped" | cut -d' ' -f1)\`"
+            echo
+            echo "## Why both pieces are needed"
+            echo
+            echo "iPhone Duo only gives an app the whole display if the app is linked against the iOS 27.1 SDK or later."
+            echo "UIKit also refuses to launch anything linked against the iOS 27 SDK that has not adopted the UIScene"
+            echo "lifecycle, which Kodi had not. So the SDK bump alone crashes at startup, and PR #$PR is what makes it"
+            echo "survive. Both together is the only combination that runs and fills the screen."
+            echo
+            echo "## Known limits"
+            echo
+            echo "- Binary add-ons are not bundled in this build, including inputstream.adaptive."
+            echo "- Built from a development branch and an unmerged PR, so treat it as a test build."
+            echo
+            echo "Kodi is GPL-2.0-or-later. Source is upstream at the two commits named above; this repository holds only the build workflow."
+          } > "$notes"
+          gh release create "$tag" "$RUNNER_TEMP/$stamped" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Kodi for iOS, iOS 27.1 SDK ($tag)" \
+            --notes-file "$notes"
+          echo "published $tag"
