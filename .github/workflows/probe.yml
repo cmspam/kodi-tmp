@@ -7,25 +7,27 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
-      - name: Read the UIKit headers that matter here
+      - name: Read what the system reserves in a window
         run: |
           set -euo pipefail
           sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          echo "SDK: $SDK"
-          echo "SDK version: $(xcrun --sdk iphoneos --show-sdk-version)"
           H="$SDK/System/Library/Frameworks/UIKit.framework/Headers"
 
-          echo "=============== UIWindowSceneDelegate, in full ==============="
-          awk '/@protocol UIWindowSceneDelegate/,/@end/' "$H/UIWindowScene.h"
+          for f in UISceneWindowingControlStyle.h UIViewReservedRegion.h UISceneWindowingBehaviors.h UIWindowSceneGeometry.h; do
+            echo "=============== $f ==============="
+            if [ -f "$H/$f" ]; then
+              grep -vE "^\s*//\s*$|^\s*$" "$H/$f" | head -120
+            else
+              echo "(not present)"
+            fi
+          done
 
-          echo "=============== anything about geometry ==============="
-          grep -rn "Geometry" "$H/UIWindowScene.h" | head -40
+          echo "=============== reservedRegions on UIView ==============="
+          grep -n -B12 -A4 "reservedRegionsOfKind" "$H/UIView.h" | head -60
 
-          echo "=============== fold, hinge and reserved regions ==============="
-          grep -rln "ReservedRegion\|UIHinge\|reservedRegions\|UIArrangement" "$H" || echo "(no such headers)"
-          grep -rn "reservedRegions\|UIReservedRegion\|typedef NS_ENUM.*ReservedRegion" "$H" | head -20 || true
-          grep -rn "@interface UIHinge\|UIHingeInteraction\|hingeAngle" "$H" | head -20 || true
+          echo "=============== anything naming window controls ==============="
+          grep -rn "windowingControlStyle\|WindowingControl\|windowControl" "$H" | head -30
 
-          echo "=============== scene activation state ==============="
-          awk '/UISceneActivationState/,/UISceneActivationStateBackground/' "$H/UIScene.h" | head -20
+          echo "=============== safe area and reserved regions together ==============="
+          grep -rn "reserved" "$H/UIView.h" "$H/UIWindowScene.h" "$H/UIScene.h" | head -30
