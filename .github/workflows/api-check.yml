@@ -1,0 +1,124 @@
+name: api-check
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/apply_ios_window_patches.py'
+      - 'tools/apply_ios_scene_port.py'
+      - '.github/workflows/api-check.yml'
+
+# A full build takes over an hour, and twice now it spent that time only to
+# reject an Objective-C signature. This compiles the signatures on their own,
+# against the same SDK and the same deployment target, in about a minute.
+jobs:
+  api-check:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile the signatures the patches add
+        run: |
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+
+          # Every method the patches add to the controller and the scene
+          # delegate, with the types and availability they are written with.
+          cat > /tmp/apicheck.m <<'OBJC'
+          #import <UIKit/UIKit.h>
+
+          @interface ApiCheckController : UIViewController
+          - (void)windowSizeDidChange;
+          @end
+
+          @implementation ApiCheckController
+          {
+            CGSize m_lastWindowSize;
+          }
+
+          - (void)viewWillTransitionToSize:(CGSize)size
+                 withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator
+          {
+            [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+            [coordinator animateAlongsideTransition:nil
+                                         completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                                           [self windowSizeDidChange];
+                                         }];
+          }
+
+          - (void)viewDidLayoutSubviews
+          {
+            [super viewDidLayoutSubviews];
+            [self windowSizeDidChange];
+          }
+
+          - (void)windowSizeDidChange
+          {
+            UIScreen* screen = self.view.window.windowScene.screen;
+            const CGSize newSize = self.view.bounds.size;
+            if (CGSizeEqualToSize(newSize, m_lastWindowSize))
+              return;
+            m_lastWindowSize = newSize;
+            (void)screen;
+          }
+          @end
+
+          @interface ApiCheckSceneDelegate : UIResponder <UIWindowSceneDelegate>
+          @end
+
+          @implementation ApiCheckSceneDelegate
+
+          - (void)scene:(UIScene*)scene
+              willConnectToSession:(UISceneSession*)session
+                           options:(UISceneConnectionOptions*)connectionOptions
+          {
+          }
+
+          - (void)windowScene:(UIWindowScene*)windowScene
+              didUpdateEffectiveGeometry:(UIWindowSceneGeometry*)previousEffectiveGeometry
+              API_AVAILABLE(ios(26.0))
+          {
+          }
+
+          - (void)sceneWillEnterForeground:(UIScene*)scene
+          {
+          }
+
+          - (void)sceneDidBecomeActive:(UIScene*)scene
+          {
+          }
+
+          - (void)sceneDidEnterBackground:(UIScene*)scene
+          {
+            if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground)
+            {
+            }
+          }
+          @end
+          OBJC
+
+          # The same deployment target the depends build sets, and the same
+          # warning-as-error setting Kodi builds with, so availability mistakes
+          # fail here instead of an hour into a build.
+          xcrun clang -fsyntax-only -fobjc-arc -Werror \
+            -Wunguarded-availability-new \
+            -isysroot "$SDK" \
+            -target arm64-apple-ios15.0 \
+            /tmp/apicheck.m
+
+          echo "signatures compile against $(xcrun --sdk iphoneos --show-sdk-version) at deployment target 15.0"
+
+      - name: Check the patch scripts carry those same signatures
+        run: |
+          set -euo pipefail
+          for sig in \
+            "didUpdateEffectiveGeometry:(UIWindowSceneGeometry\*)previousEffectiveGeometry" \
+            "API_AVAILABLE(ios(26.0))" \
+            "viewDidLayoutSubviews" \
+            "CGSizeEqualToSize"
+          do
+            grep -qF "$sig" tools/apply_ios_window_patches.py \
+              || { echo "patch script no longer contains: $sig"; exit 1; }
+          done
+          echo "patch script and this check agree"
