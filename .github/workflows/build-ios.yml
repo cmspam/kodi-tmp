@@ -72,6 +72,9 @@ jobs:
             python3 "$GITHUB_WORKSPACE/tools/apply_ios_scene_port.py" "$GITHUB_WORKSPACE/kodi"
           fi
 
+      - name: Apply build fixes older branches need
+        run: python3 "$GITHUB_WORKSPACE/tools/apply_old_branch_fixes.py" "$GITHUB_WORKSPACE/kodi"
+
       - name: Apply the window-size changes
         run: |
           set -euo pipefail
