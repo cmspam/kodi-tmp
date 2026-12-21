@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Apply the iOS window-size changes to a Kodi source tree.
+
+Written as anchored edits rather than a diff: Kodi's master moves daily and a
+unified diff's context goes stale within days, while these anchors are either
+whole function bodies or single include lines. Every anchor is asserted, so a
+miss fails the build loudly instead of silently producing a half-patched tree.
+
+Usage: apply_ios_window_patches.py <path to kodi checkout>
+"""
+import pathlib
+import sys
+
+root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
+applied: list[str] = []
+
+
+def edit(rel: str, old: str, new: str, *, optional: bool = False) -> None:
+    path = root / rel
+    if not path.exists():
+        sys.exit(f"missing file: {rel}")
+    text = path.read_text()
+    if old not in text:
+        if optional:
+            print(f"  skip (already absent): {rel}")
+            return
+        sys.exit(f"ANCHOR NOT FOUND in {rel}\n--- looked for ---\n{old}")
+    if text.count(old) != 1:
+        sys.exit(f"ANCHOR NOT UNIQUE in {rel}: {text.count(old)} matches")
+    path.write_text(text.replace(old, new, 1))
+    applied.append(rel)
+    print(f"  patched: {rel}")
+
+
+IOS = "xbmc/platform/darwin/ios/"
+WIN = "xbmc/windowing/ios/"
+
+print("1. recreate the drawable on any size change, not only on a screen change")
+edit(
+    IOS + "IOSEAGLView.mm",
+    """- (void)layoutSubviews
+{
+  if(framebufferResizeRequested)
+  {""",
+    """- (void)layoutSubviews
+{
+  // The window is resized with no screen change at all when the device is
+  // folded or unfolded, and when the app is given a share of the screen beside
+  // another app. The drawable then no longer matches the layer, so compare the
+  // two and rebuild it once they have drifted apart.
+  const CGFloat contentsScale = self.layer.contentsScale;
+  const GLint wantedWidth = self.bounds.size.width * contentsScale + 0.5;
+  const GLint wantedHeight = self.bounds.size.height * contentsScale + 0.5;
+  const BOOL sizeChanged = wantedWidth > 0 && wantedHeight > 0 &&
+                           (wantedWidth != framebufferWidth || wantedHeight != framebufferHeight);
+
+  if (framebufferResizeRequested || sizeChanged)
+  {""",
+)
+
+print("2. the viewport covers the drawable whatever shape it is")
+edit(
+    IOS + "IOSEAGLView.mm",
+    """    if(framebufferHeight > framebufferWidth) {
+      glViewport(0, 0, framebufferHeight, framebufferWidth);
+      glScissor(0, 0, framebufferHeight, framebufferWidth);
+    }
+    else
+    {
+      glViewport(0, 0, framebufferWidth, framebufferHeight);
+      glScissor(0, 0, framebufferWidth, framebufferHeight);
+    }""",
+    """    // The drawable is not always wider than it is tall. A share of a screen, or
+    // a folded device, hands us a portrait shaped one, so cover it as it is.
+    glViewport(0, 0, framebufferWidth, framebufferHeight);
+    glScissor(0, 0, framebufferWidth, framebufferHeight);""",
+)
+
+print("3. let the GL view follow its parent when the window is resized")
+edit(
+    IOS + "XBMCController.mm",
+    """  [[IOSScreenManager sharedInstance] setView:m_glView];""",
+    """  m_glView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+  [[IOSScreenManager sharedInstance] setView:m_glView];""",
+)
+
+print("4. follow the window through every size the system gives it")
+edit(
+    IOS + "XBMCController.mm",
+    """- (void)onXbmcAlive
+{""",
+    """- (void)viewWillTransitionToSize:(CGSize)size
+       withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator
+{
+  [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+
+  [coordinator
+      animateAlongsideTransition:nil
+                      completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                        [self windowSizeDidChange];
+                      }];
+}
+//--------------------------------------------------------------
+- (void)windowSizeDidChange
+{
+  // The window keeps its scene, but that scene's screen changes when the window
+  // moves between the device's displays, and the scale changes with it.
+  UIScreen* screen = self.view.window.windowScene.screen;
+  if (!screen)
+    screen = m_glView.currentScreen;
+  if (screen != m_glView.currentScreen)
+    [m_glView setScreen:screen withFrameBufferResize:NO];
+  screenScale = [m_glView getScreenScale:screen];
+
+  // Measure a settled layout rather than the transition's target, so the
+  // drawable has been rebuilt before Kodi is told the new size.
+  [self.view layoutIfNeeded];
+
+  const CGSize newSize = [self getScreenSize];
+  [self setGUIInsetsFromMainThread:YES];
+
+  CLog::Log(LOGDEBUG, "XBMCController: window size is now {:.0f} x {:.0f}", newSize.width,
+            newSize.height);
+
+  CWinSystemIOS* winSystem = dynamic_cast<CWinSystemIOS*>(CServiceBroker::GetWinSystem());
+  if (winSystem)
+    winSystem->OnWindowSizeChanged(newSize.width, newSize.height);
+}
+//--------------------------------------------------------------
+- (void)onXbmcAlive
+{""",
+)
+
+print("5. the windowing system entry point")
+edit(
+    WIN + "WinSystemIOS.h",
+    """  void OnAppFocusChange(bool focus);""",
+    """  void OnAppFocusChange(bool focus);
+  void OnWindowSizeChanged(int width, int height);""",
+)
+edit(
+    WIN + "WinSystemIOS.mm",
+    """#include "ServiceBroker.h\"""",
+    """#include "ServiceBroker.h"
+
+#include "application/AppInboundProtocol.h"
+#include "windowing/XBMC_events.h\"""",
+)
+edit(
+    WIN + "WinSystemIOS.mm",
+    """void CWinSystemIOS::UpdateResolutions()""",
+    """void CWinSystemIOS::OnWindowSizeChanged(int width, int height)
+{
+  if (width <= 0 || height <= 0)
+    return;
+
+  // While the output sits on an external screen, that screen's mode drives the
+  // resolution and the window on the device does not.
+  if (GetDisplayIndexFromSettings() != 0)
+    return;
+
+  if (m_internalTouchscreenResolutionWidth == width &&
+      m_internalTouchscreenResolutionHeight == height)
+    return;
+
+  CLog::Log(LOGDEBUG, "CWinSystemIOS::OnWindowSizeChanged: {} x {} -> {} x {}",
+            m_internalTouchscreenResolutionWidth, m_internalTouchscreenResolutionHeight, width,
+            height);
+
+  // This is the cached device screen size that GetScreenResolution hands out,
+  // and it was only ever filled in once, at startup.
+  m_internalTouchscreenResolutionWidth = width;
+  m_internalTouchscreenResolutionHeight = height;
+
+  // The device screen carries no mode list of its own. RES_DESKTOP is what the
+  // GUI follows, so refresh it before asking the application to apply it.
+  int w = 0;
+  int h = 0;
+  double fps = 0.0;
+  if (GetScreenResolution(&w, &h, &fps, 0))
+    UpdateDesktopResolution(CDisplaySettings::GetInstance().GetResolutionInfo(RES_DESKTOP),
+                            CONST_TOUCHSCREEN, w, h, fps, 0);
+
+  const std::shared_ptr<CAppInboundProtocol> appPort = CServiceBroker::GetAppPort();
+  if (!appPort)
+    return;
+
+  XBMC_Event newEvent = {};
+  newEvent.type = XBMC_VIDEORESIZE;
+  newEvent.resize.width = width;
+  newEvent.resize.height = height;
+  newEvent.resize.scale = 1.0;
+  appPort->OnEvent(newEvent);
+}
+
+void CWinSystemIOS::UpdateResolutions()""",
+)
+
+print("6. allow the system to give the app a share of the screen")
+edit(
+    IOS + "Info.plist.in",
+    """\t<key>UIRequiresFullScreen</key>
+\t<true/>
+""",
+    "",
+)
+
+print(f"\napplied {len(applied)} edits across {len(set(applied))} files")

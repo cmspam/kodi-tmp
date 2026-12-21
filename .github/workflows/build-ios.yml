@@ -7,8 +7,11 @@ on:
         description: "upstream branch to build"
         default: "master"
       pr:
-        description: "upstream PR to merge (UIScene adoption)"
+        description: "upstream PR to take the UIScene adoption from"
         default: "30958"
+      pr_commits:
+        description: "cherry-pick these PR commits instead of merging the PR (space separated)"
+        default: ""
       xcode:
         description: "Xcode version to build with"
         default: "27.1"
@@ -23,6 +26,7 @@ jobs:
     env:
       BASE_REF: ${{ github.event.inputs.base_ref || 'master' }}
       PR: ${{ github.event.inputs.pr || '30958' }}
+      PR_COMMITS: ${{ github.event.inputs.pr_commits || '' }}
       XCODE: ${{ github.event.inputs.xcode || '27.1' }}
     steps:
       - name: Check out this repository (workflow and patches)
@@ -35,24 +39,31 @@ jobs:
           echo "iphoneos SDK: $(xcrun --sdk iphoneos --show-sdk-version)"
           echo "cores: $(sysctl -n hw.ncpu)"
 
-      - name: Fetch Kodi and merge the UIScene PR
+      - name: Fetch Kodi and take the UIScene adoption
         run: |
           set -euxo pipefail
-          git clone --filter=blob:none --branch "$BASE_REF" https://github.com/xbmc/xbmc kodi
+          # a full clone: cherry-pick needs the blobs a filtered clone omits
+          git clone --branch "$BASE_REF" https://github.com/xbmc/xbmc kodi
           cd kodi
           git config user.name  "ci"
           git config user.email "ci@users.noreply.github.com"
           echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           git fetch origin "pull/${PR}/head:pr"
           echo "PR_SHA=$(git rev-parse pr)" >> "$GITHUB_ENV"
-          git merge --no-edit pr
-          git log --oneline -6
-          shopt -s nullglob
-          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
-            echo "applying $(basename "$patch")"
-            git apply --verbose --whitespace=nowarn "$patch"
-          done
-          git diff --stat
+          if [ -n "$PR_COMMITS" ]; then
+            # merging the PR into a release branch would drag in all of master's
+            # divergence, so take only the commits that matter
+            git cherry-pick $PR_COMMITS
+          else
+            git merge --no-edit pr
+          fi
+          git log --oneline -8
+
+      - name: Apply the window-size changes
+        run: |
+          set -euo pipefail
+          python3 "$GITHUB_WORKSPACE/tools/apply_ios_window_patches.py" "$GITHUB_WORKSPACE/kodi"
+          git -C kodi diff --stat
 
       - name: Cache built dependencies
         id: depcache
@@ -157,9 +168,9 @@ jobs:
         run: |
           set -euo pipefail
           base="$(basename "$IPA")"
-          stamped="${base%.ipa}-sdk27.1-uiscene.ipa"
+          stamped="${base%.ipa}-sdk27.1-uiscene-resizable.ipa"
           cp "$IPA" "$RUNNER_TEMP/$stamped"
-          tag="ios-$(date -u +%Y%m%d-%H%M%S)"
+          tag="ios-$(echo "$BASE_REF" | tr '[:upper:]' '[:lower:]')-$(date -u +%Y%m%d-%H%M%S)"
           notes="$RUNNER_TEMP/notes.md"
           {
             echo "Unsigned Kodi for iOS, built to run full screen on iPhone Duo."
@@ -168,12 +179,14 @@ jobs:
             echo
             echo "## What this is"
             echo
-            echo "- upstream \`xbmc/xbmc\` \`$BASE_REF\` at \`$BASE_SHA\`"
-            echo "- merged with upstream PR #$PR (adopt the UIScene lifecycle), head \`$PR_SHA\`"
+            echo "- upstream \`xbmc/xbmc\` branch \`$BASE_REF\` at \`$BASE_SHA\`"
+            if [ -n "$PR_COMMITS" ]; then
+              echo "- cherry-picked from upstream PR #$PR (UIScene lifecycle): \`$PR_COMMITS\`"
+            else
+              echo "- merged upstream PR #$PR (adopt the UIScene lifecycle), head \`$PR_SHA\`"
+            fi
+            echo "- plus local changes: follow every window size, and allow a share of the screen (multitasking)"
             echo "- built with Xcode $XCODE against the iOS $(xcrun --sdk iphoneos --show-sdk-version) SDK"
-            for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
-              echo "- local patch: \`$(basename "$patch")\`"
-            done
             echo "- sha256: \`$(shasum -a 256 "$RUNNER_TEMP/$stamped" | cut -d' ' -f1)\`"
             echo
             echo "## Why both pieces are needed"
@@ -192,6 +205,6 @@ jobs:
           } > "$notes"
           gh release create "$tag" "$RUNNER_TEMP/$stamped" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Kodi for iOS, iOS 27.1 SDK ($tag)" \
+            --title "Kodi $BASE_REF for iOS, iOS 27.1 SDK ($tag)" \
             --notes-file "$notes"
           echo "published $tag"
