@@ -157,8 +157,14 @@ edit(
   m_lastWindowSize = newSize;
   [self setGUIInsetsFromMainThread:YES];
 
-  CLog::Log(LOGDEBUG, "XBMCController: window size is now {:.0f} x {:.0f}", newSize.width,
-            newSize.height);
+  // The insets are logged because they decide how much of the window the GUI
+  // is allowed to paint, and a device can reserve more of it than a notch.
+  const UIEdgeInsets insets = m_window.safeAreaInsets;
+  CLog::Log(LOGDEBUG,
+            "XBMCController: window size is now {:.0f} x {:.0f} at scale {:.1f}, safe area insets "
+            "left {:.0f} right {:.0f} top {:.0f} bottom {:.0f}",
+            newSize.width, newSize.height, screenScale, insets.left, insets.right, insets.top,
+            insets.bottom);
 
   winSystem->OnWindowSizeChanged(newSize.width, newSize.height);
 }
