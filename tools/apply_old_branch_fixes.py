@@ -17,10 +17,12 @@ root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 # defines TARGET_OS_MAC, and that branch defines fdopen to NULL, which breaks
 # the SDK's own declaration of fdopen. Defining the name first leaves zlib's
 # "#ifndef fdopen" guard false, so it never installs the broken macro.
+legacy_deps = False
 zlib_makefile = root / "tools/depends/native/zlib/Makefile"
 if zlib_makefile.exists():
     text = zlib_makefile.read_text()
     if "VERSION=1.2." in text:
+        legacy_deps = True
         anchor = 'CONFIGURE= CC="$(CC_FOR_BUILD)" CFLAGS="$(NATIVE_CFLAGS)" ./configure --prefix=$(PREFIX)'
         if text.count(anchor) != 1:
             sys.exit(f"zlib CONFIGURE anchor found {text.count(anchor)}x, expected 1")
@@ -58,3 +60,33 @@ if png_makefile.exists():
         print("  skip: native libpng is new enough")
 else:
     print("  skip: no native libpng recipe on this branch")
+
+# Clang 16 turned four long-standing C sloppinesses from warnings into errors.
+# Dependency sets pinned before that change trip them in code that has worked
+# for years, and there are enough of them that fixing one package per build is
+# not practical. Downgrade exactly those four back to warnings. Nothing a
+# modern dependency does is affected, because modern code does not do these
+# things. The honest alternative, bumping every pinned dependency, would mean
+# shipping a release branch built against versions it was never tested with.
+LEGACY_C = (
+    " -Wno-error=implicit-function-declaration"
+    " -Wno-error=implicit-int"
+    " -Wno-error=int-conversion"
+    " -Wno-error=incompatible-function-pointer-types"
+)
+include = root / "tools/depends/Makefile.include.in"
+if not legacy_deps:
+    print("  skip: this branch's dependencies are new enough to build as errors")
+elif include.exists():
+    text = include.read_text()
+    for name, anchor in (
+        ("target", "\nCFLAGS=@platform_cflags@ @platform_includes@ -isystem @prefix@/@deps_dir@/include"),
+        ("native", "\nNATIVE_CFLAGS=@host_includes@ -I@prefix@/@tool_dir@/include"),
+    ):
+        if text.count(anchor) != 1:
+            sys.exit(f"{name} CFLAGS anchor found {text.count(anchor)}x, expected 1")
+        text = text.replace(anchor, anchor + LEGACY_C, 1)
+    include.write_text(text)
+    print("  patched: C flags for both the native and target dependency builds")
+else:
+    sys.exit("missing tools/depends/Makefile.include.in")
