@@ -2,9 +2,13 @@
 """Build fixes that older Kodi branches need under a modern Xcode.
 
 Release branches pin dependency versions from their own era. Some of those
-predate the SDK and compiler this is built with, so they need small, targeted
-fixes. Each one checks the version it applies to and is skipped otherwise, so
-the same script is safe to run on every branch.
+predate this SDK and compiler and do not build at all: the sources reach for
+headers that no longer exist, or assemble with directives the assembler now
+rejects. Where upstream Kodi has already moved a pin forward, take that version
+and its hash, from the same mirror, rather than patching the sources here.
+
+Every fix checks the version it applies to, so running this on a branch that
+does not need it changes nothing.
 
 Usage: apply_old_branch_fixes.py <path to kodi checkout>
 """
@@ -13,10 +17,72 @@ import sys
 
 root = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else ".")
 
-# zlib 1.2.x takes the classic Mac OS branch of zutil.h because the modern SDK
+# Where a pin can live: some branches keep it in the recipe, some in a file
+# beside it.
+RECIPES = ("Makefile", "{upper}-VERSION")
+
+
+def pin_files(kind: str, name: str):
+    for pattern in RECIPES:
+        path = root / "tools/depends" / kind / name / pattern.format(upper=name.upper())
+        if path.exists():
+            yield path
+
+
+def bump(name: str, old: str, new: str, old_sha: str, new_sha: str, retar: bool = False):
+    """Move a pinned dependency to the version current Kodi uses."""
+    touched = []
+    for kind in ("native", "target"):
+        for path in pin_files(kind, name):
+            text = path.read_text()
+            if f"VERSION={old}" not in text:
+                continue
+            edits = [(f"VERSION={old}", f"VERSION={new}"), (old_sha, new_sha)]
+            if retar:
+                edits.append((".tar.gz", ".tar.xz"))
+            for a, b in edits:
+                if text.count(a) != 1:
+                    sys.exit(f"{path}: found {text.count(a)}x, expected 1: {a[:40]}")
+                text = text.replace(a, b, 1)
+            path.write_text(text)
+            touched.append(kind)
+    if touched:
+        print(f"  patched: {name} {old} -> {new} ({', '.join(sorted(set(touched)))})")
+    else:
+        print(f"  skip: {name} is new enough")
+
+
+# libpng 1.6.37 reads TARGET_OS_MAC as classic Mac OS and includes <fp.h>,
+# which no SDK has shipped in twenty years. Upstream dropped that branch.
+bump(
+    "libpng",
+    "1.6.37",
+    "1.6.59",
+    "SHA512=2ce2b855af307ca92a6e053f521f5d262c36eb836b4810cb53c809aa3ea2dcc0"
+    "8f834aee0ffd66137768a54397e28e92804534a74abb6fc9f6f3127f14c9c338",
+    "SHA512=e7d9d1b5f7648213ff5daf20789eda9400da7a23af9c9b0a6668e72dae69bd89"
+    "44fc71c76a5ff2ed70dcb2cb74bb680020763a0a5914120ee5a3910df575fbf6",
+    retar=True,
+)
+
+# libffi 3.4.2's arm64 assembly carries CFI directives that this assembler
+# rejects outright: "invalid CFI advance_loc expression".
+bump(
+    "libffi",
+    "3.4.2",
+    "3.8.3",
+    "SHA512=31bad35251bf5c0adb998c88ff065085ca6105cf22071b9bd4b5d5d69db4fadf"
+    "16cadeec9baca944c4bb97b619b035bb8279de8794b922531fddeb0779eb7fb1",
+    "SHA512=893b89cb647e2b7384fd75261513124b594637e7c9e228e9797cb9dda70f3551"
+    "6b8797e7240ab4d4c27c9dc64243b76bcf2287f34174572a8a9d738f1f4f0cc4",
+)
+
+# zlib 1.2.x takes the classic Mac OS branch of zutil.h, because the modern SDK
 # defines TARGET_OS_MAC, and that branch defines fdopen to NULL, which breaks
-# the SDK's own declaration of fdopen. Defining the name first leaves zlib's
-# "#ifndef fdopen" guard false, so it never installs the broken macro.
+# the SDK's own declaration of it. Defining the name first leaves zlib's
+# "#ifndef fdopen" guard false, so it never installs the broken macro. A flag
+# does here what a version bump does elsewhere, because zlib 1.2.13 is
+# otherwise fine and its recipe carries a patch that a newer tarball refuses.
 legacy_deps = False
 zlib_makefile = root / "tools/depends/native/zlib/Makefile"
 if zlib_makefile.exists():
@@ -28,61 +94,17 @@ if zlib_makefile.exists():
             sys.exit(f"zlib CONFIGURE anchor found {text.count(anchor)}x, expected 1")
         fixed = 'CONFIGURE= CC="$(CC_FOR_BUILD)" CFLAGS="$(NATIVE_CFLAGS) -Dfdopen=fdopen" ./configure --prefix=$(PREFIX)'
         zlib_makefile.write_text(text.replace(anchor, fixed, 1))
-        version = next(l for l in text.splitlines() if l.startswith("VERSION="))
-        print(f"  patched: native zlib ({version}) against the SDK's fdopen")
+        print("  patched: native zlib against the SDK's fdopen")
     else:
         print("  skip: native zlib is new enough")
 else:
     print("  skip: no native zlib recipe on this branch")
 
-# libpng 1.6.37 reads TARGET_OS_MAC as classic Mac OS and reaches for <fp.h>,
-# which no modern SDK ships. Upstream dropped that branch by 1.6.59, so use the
-# version current Kodi pins, with its hash, from the same mirror. Two recipes
-# carry the pin: the host tool that packs textures, and the library that ships
-# in the app. The bump stays inside the 1.6 series.
-OLD_PNG_SHA = (
-    "SHA512=2ce2b855af307ca92a6e053f521f5d262c36eb836b4810cb53c809aa3ea2dcc0"
-    "8f834aee0ffd66137768a54397e28e92804534a74abb6fc9f6f3127f14c9c338"
-)
-NEW_PNG_SHA = (
-    "SHA512=e7d9d1b5f7648213ff5daf20789eda9400da7a23af9c9b0a6668e72dae69bd89"
-    "44fc71c76a5ff2ed70dcb2cb74bb680020763a0a5914120ee5a3910df575fbf6"
-)
-png_bumped = []
-for rel in (
-    "tools/depends/native/libpng/Makefile",
-    "tools/depends/native/libpng/LIBPNG-VERSION",
-    "tools/depends/target/libpng/Makefile",
-    "tools/depends/target/libpng/LIBPNG-VERSION",
-):
-    path = root / rel
-    if not path.exists():
-        continue
-    text = path.read_text()
-    if "VERSION=1.6.37" not in text:
-        continue
-    for old, new in (
-        ("VERSION=1.6.37", "VERSION=1.6.59"),
-        (".tar.gz", ".tar.xz"),
-        (OLD_PNG_SHA, NEW_PNG_SHA),
-    ):
-        if text.count(old) != 1:
-            sys.exit(f"{rel}: anchor found {text.count(old)}x, expected 1: {old[:30]}")
-        text = text.replace(old, new, 1)
-    path.write_text(text)
-    png_bumped.append(rel.split("/")[2])
-if png_bumped:
-    print(f"  patched: libpng 1.6.37 -> 1.6.59 ({', '.join(png_bumped)})")
-else:
-    print("  skip: libpng is new enough")
-
 # Clang 16 turned four long-standing C sloppinesses from warnings into errors.
 # Dependency sets pinned before that change trip them in code that has worked
-# for years, and there are enough of them that fixing one package per build is
-# not practical. Downgrade exactly those four back to warnings. Nothing a
-# modern dependency does is affected, because modern code does not do these
-# things. The honest alternative, bumping every pinned dependency, would mean
-# shipping a release branch built against versions it was never tested with.
+# for years, in enough packages that fixing one per build is not practical.
+# Downgrade exactly those four. Modern dependencies are unaffected, because
+# modern code does not do these things.
 LEGACY_C = (
     " -Wno-error=implicit-function-declaration"
     " -Wno-error=implicit-int"
