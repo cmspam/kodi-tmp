@@ -37,32 +37,44 @@ else:
 
 # libpng 1.6.37 reads TARGET_OS_MAC as classic Mac OS and reaches for <fp.h>,
 # which no modern SDK ships. Upstream dropped that branch by 1.6.59, so use the
-# version current Kodi pins, with its hash, from the same mirror. This is a
-# build host tool that packs textures, not a library that ships in the app.
-png_makefile = root / "tools/depends/native/libpng/Makefile"
-if png_makefile.exists():
-    text = png_makefile.read_text()
-    if "VERSION=1.6.37" in text:
-        pairs = [
-            ("VERSION=1.6.37", "VERSION=1.6.59"),
-            ("ARCHIVE=$(SOURCE).tar.gz", "ARCHIVE=$(SOURCE).tar.xz"),
-            (
-                "SHA512=2ce2b855af307ca92a6e053f521f5d262c36eb836b4810cb53c809aa3ea2dcc0"
-                "8f834aee0ffd66137768a54397e28e92804534a74abb6fc9f6f3127f14c9c338",
-                "SHA512=e7d9d1b5f7648213ff5daf20789eda9400da7a23af9c9b0a6668e72dae69bd89"
-                "44fc71c76a5ff2ed70dcb2cb74bb680020763a0a5914120ee5a3910df575fbf6",
-            ),
-        ]
-        for old, new in pairs:
-            if text.count(old) != 1:
-                sys.exit(f"libpng anchor found {text.count(old)}x, expected 1: {old[:40]}")
-            text = text.replace(old, new, 1)
-        png_makefile.write_text(text)
-        print("  patched: native libpng 1.6.37 -> 1.6.59")
-    else:
-        print("  skip: native libpng is new enough")
+# version current Kodi pins, with its hash, from the same mirror. Two recipes
+# carry the pin: the host tool that packs textures, and the library that ships
+# in the app. The bump stays inside the 1.6 series.
+OLD_PNG_SHA = (
+    "SHA512=2ce2b855af307ca92a6e053f521f5d262c36eb836b4810cb53c809aa3ea2dcc0"
+    "8f834aee0ffd66137768a54397e28e92804534a74abb6fc9f6f3127f14c9c338"
+)
+NEW_PNG_SHA = (
+    "SHA512=e7d9d1b5f7648213ff5daf20789eda9400da7a23af9c9b0a6668e72dae69bd89"
+    "44fc71c76a5ff2ed70dcb2cb74bb680020763a0a5914120ee5a3910df575fbf6"
+)
+png_bumped = []
+for rel in (
+    "tools/depends/native/libpng/Makefile",
+    "tools/depends/native/libpng/LIBPNG-VERSION",
+    "tools/depends/target/libpng/Makefile",
+    "tools/depends/target/libpng/LIBPNG-VERSION",
+):
+    path = root / rel
+    if not path.exists():
+        continue
+    text = path.read_text()
+    if "VERSION=1.6.37" not in text:
+        continue
+    for old, new in (
+        ("VERSION=1.6.37", "VERSION=1.6.59"),
+        (".tar.gz", ".tar.xz"),
+        (OLD_PNG_SHA, NEW_PNG_SHA),
+    ):
+        if text.count(old) != 1:
+            sys.exit(f"{rel}: anchor found {text.count(old)}x, expected 1: {old[:30]}")
+        text = text.replace(old, new, 1)
+    path.write_text(text)
+    png_bumped.append(rel.split("/")[2])
+if png_bumped:
+    print(f"  patched: libpng 1.6.37 -> 1.6.59 ({', '.join(png_bumped)})")
 else:
-    print("  skip: no native libpng recipe on this branch")
+    print("  skip: libpng is new enough")
 
 # Clang 16 turned four long-standing C sloppinesses from warnings into errors.
 # Dependency sets pinned before that change trip them in code that has worked
