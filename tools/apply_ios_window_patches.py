@@ -35,6 +35,17 @@ def edit(rel: str, old: str, new: str, *, optional: bool = False) -> None:
 IOS = "xbmc/platform/darwin/ios/"
 WIN = "xbmc/windowing/ios/"
 
+print("0. deployment target for the embedded platforms")
+# The UIScene code wants iOS 15 APIs without availability guards. Upstream
+# does this in the PR's last commit, which is skipped on release branches,
+# so do it here for every branch. Already-bumped trees skip it.
+edit(
+    "tools/depends/configure.ac",
+    '            target_minver="12.0"',
+    '            target_minver="15.0"',
+    optional=True,
+)
+
 print("1. recreate the drawable on any size change, not only on a screen change")
 edit(
     IOS + "IOSEAGLView.mm",
