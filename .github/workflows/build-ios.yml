@@ -98,6 +98,17 @@ jobs:
           ./configure --host=aarch64-apple-darwin --with-platform=ios --enable-debug=no
           if ! make -j"$(sysctl -n hw.ncpu)" > "$GITHUB_WORKSPACE/depends.log" 2>&1; then
             echo "::group::last 400 lines of depends.log"; tail -400 "$GITHUB_WORKSPACE/depends.log"; echo "::endgroup::"
+            echo "::group::every error in depends.log, in order"
+            grep -nE "error:|Error [0-9]+$" "$GITHUB_WORKSPACE/depends.log" | head -40 || true
+            echo "::endgroup::"
+            echo "::group::around the first error"
+            first=$(grep -nE "error:" "$GITHUB_WORKSPACE/depends.log" | head -1 | cut -d: -f1 || true)
+            if [ -n "${first:-}" ]; then
+              sed -n "$(( first > 40 ? first - 40 : 1 )),$(( first + 10 ))p" "$GITHUB_WORKSPACE/depends.log"
+            fi
+            echo "::endgroup::"
+            # A parallel build leaves the package that failed half configured, so
+            # the retry would report that mess instead of the original error.
             echo "retrying single threaded to surface the real error"
             make > "$GITHUB_WORKSPACE/depends-retry.log" 2>&1 || {
               echo "::group::last 400 lines of depends-retry.log"; tail -400 "$GITHUB_WORKSPACE/depends-retry.log"; echo "::endgroup::"; exit 1; }

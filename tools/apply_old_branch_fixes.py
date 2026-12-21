@@ -35,27 +35,30 @@ if zlib_makefile.exists():
 else:
     print("  skip: no native zlib recipe on this branch")
 
-# libpng 1.6.37 reads TARGET_OS_MAC as classic Mac OS too, and reaches for
-# <fp.h>, which no modern SDK ships. It skips that when math.h is already in,
-# which it decides from three guard names. __MATH_H__ is the one Apple's own
-# math.h uses, so claiming that name would suppress the real header and leave
-# every math function undeclared; __cmath__ belongs to a compiler that is not
-# in play here. Appending leaves the depends include paths in place, whether
-# they arrive through this variable or through CFLAGS.
+# libpng 1.6.37 reads TARGET_OS_MAC as classic Mac OS and reaches for <fp.h>,
+# which no modern SDK ships. Upstream dropped that branch by 1.6.59, so use the
+# version current Kodi pins, with its hash, from the same mirror. This is a
+# build host tool that packs textures, not a library that ships in the app.
 png_makefile = root / "tools/depends/native/libpng/Makefile"
 if png_makefile.exists():
     text = png_makefile.read_text()
-    if "VERSION=1.6." in text:
-        anchor = "          ./configure --prefix=$(PREFIX)"
-        if text.count(anchor) != 1:
-            sys.exit(f"libpng configure anchor found {text.count(anchor)}x, expected 1")
-        fixed = (
-            '          CPPFLAGS="$$CPPFLAGS -include math.h -D__cmath__" '
-            "./configure --prefix=$(PREFIX)"
-        )
-        png_makefile.write_text(text.replace(anchor, fixed, 1))
-        version = next(l for l in text.splitlines() if l.startswith("VERSION="))
-        print(f"  patched: native libpng ({version}) away from <fp.h>")
+    if "VERSION=1.6.37" in text:
+        pairs = [
+            ("VERSION=1.6.37", "VERSION=1.6.59"),
+            ("ARCHIVE=$(SOURCE).tar.gz", "ARCHIVE=$(SOURCE).tar.xz"),
+            (
+                "SHA512=2ce2b855af307ca92a6e053f521f5d262c36eb836b4810cb53c809aa3ea2dcc0"
+                "8f834aee0ffd66137768a54397e28e92804534a74abb6fc9f6f3127f14c9c338",
+                "SHA512=e7d9d1b5f7648213ff5daf20789eda9400da7a23af9c9b0a6668e72dae69bd89"
+                "44fc71c76a5ff2ed70dcb2cb74bb680020763a0a5914120ee5a3910df575fbf6",
+            ),
+        ]
+        for old, new in pairs:
+            if text.count(old) != 1:
+                sys.exit(f"libpng anchor found {text.count(old)}x, expected 1: {old[:40]}")
+            text = text.replace(old, new, 1)
+        png_makefile.write_text(text)
+        print("  patched: native libpng 1.6.37 -> 1.6.59")
     else:
         print("  skip: native libpng is new enough")
 else:
