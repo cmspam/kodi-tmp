@@ -25,6 +25,9 @@ jobs:
       PR: ${{ github.event.inputs.pr || '30958' }}
       XCODE: ${{ github.event.inputs.xcode || '27.1' }}
     steps:
+      - name: Check out this repository (workflow and patches)
+        uses: actions/checkout@v4
+
       - name: Select Xcode and report the SDK
         run: |
           sudo xcode-select -s "/Applications/Xcode_${XCODE}.app"
@@ -44,6 +47,12 @@ jobs:
           echo "PR_SHA=$(git rev-parse pr)" >> "$GITHUB_ENV"
           git merge --no-edit pr
           git log --oneline -6
+          shopt -s nullglob
+          for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
+            echo "applying $(basename "$patch")"
+            git apply --verbose --whitespace=nowarn "$patch"
+          done
+          git diff --stat
 
       - name: Cache built dependencies
         id: depcache
@@ -162,6 +171,9 @@ jobs:
             echo "- upstream \`xbmc/xbmc\` \`$BASE_REF\` at \`$BASE_SHA\`"
             echo "- merged with upstream PR #$PR (adopt the UIScene lifecycle), head \`$PR_SHA\`"
             echo "- built with Xcode $XCODE against the iOS $(xcrun --sdk iphoneos --show-sdk-version) SDK"
+            for patch in "$GITHUB_WORKSPACE"/patches/*.patch; do
+              echo "- local patch: \`$(basename "$patch")\`"
+            done
             echo "- sha256: \`$(shasum -a 256 "$RUNNER_TEMP/$stamped" | cut -d' ' -f1)\`"
             echo
             echo "## Why both pieces are needed"
