@@ -246,15 +246,16 @@ edit(
 )
 
 print("4d. the scene reports geometry changes too")
-# The scene delegate hears about geometry directly, which does not depend on
-# the window reaching a view controller transition at all.
+# The scene delegate hears about geometry directly, without depending on the
+# window reaching a view controller transition. The header documents this one
+# as always called when a scene moves between screens, which is what folding
+# the device does. The older didUpdateCoordinateSpace: callback says the same
+# thing but was deprecated in iOS 26 in favour of this.
 edit(
     IOS + "XBMCApplication.mm",
     """- (void)sceneDidBecomeActive:(UIScene*)scene""",
     """- (void)windowScene:(UIWindowScene*)windowScene
-    didUpdateCoordinateSpace:(id<UICoordinateSpace>)previousCoordinateSpace
-        interfaceOrientation:(UIInterfaceOrientation)previousInterfaceOrientation
-             traitCollection:(UITraitCollection*)previousTraitCollection
+    didUpdateEffectiveGeometry:(UIWindowSceneGeometry*)previousEffectiveGeometry
 {
   PRINT_SIGNATURE();
 
@@ -322,6 +323,7 @@ edit(
   newEvent.type = XBMC_VIDEORESIZE;
   newEvent.resize.width = width;
   newEvent.resize.height = height;
+  newEvent.resize.scale = 1.0;
   newEvent.resize.scale = 1.0;
   appPort->OnEvent(newEvent);
 }
