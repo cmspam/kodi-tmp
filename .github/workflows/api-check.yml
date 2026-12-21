@@ -81,6 +81,12 @@ jobs:
           {
           }
 
+          - (UISceneWindowingControlStyle*)preferredWindowingControlStyleForScene:
+              (UIWindowScene*)windowScene API_AVAILABLE(ios(26.0))
+          {
+            return UISceneWindowingControlStyle.minimalStyle;
+          }
+
           - (void)sceneWillEnterForeground:(UIScene*)scene
           {
           }
@@ -116,6 +122,7 @@ jobs:
             "didUpdateEffectiveGeometry:(UIWindowSceneGeometry*)previousEffectiveGeometry" \
             "API_AVAILABLE(ios(26.0))" \
             "viewDidLayoutSubviews" \
+            "UISceneWindowingControlStyle.minimalStyle" \
             "CGSizeEqualToSize"
           do
             grep -qF "$sig" tools/apply_ios_window_patches.py \

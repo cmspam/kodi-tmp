@@ -339,13 +339,27 @@ edit(
 void CWinSystemIOS::UpdateResolutions()""",
 )
 
-print("6. allow the system to give the app a share of the screen")
+print("6. ask the system to keep its windowing controls out of the way")
+# Kodi draws every pixel of its interface itself and has no system bars, so the
+# controls the system puts in a resizable scene take space it would otherwise
+# paint. Minimal is the smallest the system offers.
 edit(
-    IOS + "Info.plist.in",
-    """\t<key>UIRequiresFullScreen</key>
-\t<true/>
-""",
-    "",
+    IOS + "XBMCApplication.mm",
+    """- (void)sceneWillEnterForeground:(UIScene*)scene""",
+    """- (UISceneWindowingControlStyle*)preferredWindowingControlStyleForScene:
+    (UIWindowScene*)windowScene API_AVAILABLE(ios(26.0))
+{
+  return UISceneWindowingControlStyle.minimalStyle;
+}
+
+- (void)sceneWillEnterForeground:(UIScene*)scene""",
 )
+
+# UIRequiresFullScreen is deliberately left in place. On iOS 27 it no longer
+# opts an app out of resizing: it asks for discrete resizing, where the system
+# moves the scene to a screen configuration matching each new size, so a
+# renderer like this one keeps drawing at full quality instead of being scaled
+# into whatever rectangle it is handed. That is what Apple tells games to do,
+# and Kodi is a renderer of the same shape.
 
 print(f"\napplied {len(applied)} edits across {len(set(applied))} files")
