@@ -278,8 +278,7 @@ edit(
     """#include "ServiceBroker.h\"""",
     """#include "ServiceBroker.h"
 
-#include "application/AppInboundProtocol.h"
-#include "windowing/XBMC_events.h\"""",
+#include "messaging/ApplicationMessenger.h\"""",
 )
 edit(
     WIN + "WinSystemIOS.mm",
@@ -316,17 +315,12 @@ edit(
     UpdateDesktopResolution(CDisplaySettings::GetInstance().GetResolutionInfo(RES_DESKTOP),
                             CONST_TOUCHSCREEN, w, h, fps, 0);
 
-  const std::shared_ptr<CAppInboundProtocol> appPort = CServiceBroker::GetAppPort();
-  if (!appPort)
-    return;
-
-  XBMC_Event newEvent = {};
-  newEvent.type = XBMC_VIDEORESIZE;
-  newEvent.resize.width = width;
-  newEvent.resize.height = height;
-  newEvent.resize.scale = 1.0;
-  newEvent.resize.scale = 1.0;
-  appPort->OnEvent(newEvent);
+  // Nothing applies the new desktop resolution on its own. A resize event
+  // would reach ForceFullScreen, which no windowing backend implements, so it
+  // would be dropped. This message is what a resolution change in the settings
+  // goes through. Post it rather than send it: the switch can call back into
+  // this thread and waits for it, and this runs on it.
+  CServiceBroker::GetAppMessenger()->PostMsg(TMSG_SETVIDEORESOLUTION, RES_DESKTOP, 1);
 }
 
 void CWinSystemIOS::UpdateResolutions()""",
