@@ -86,10 +86,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: /Users/Shared/xbmc-depends
-          key: depends-${{ runner.os }}-xcode${{ github.event.inputs.xcode || '27.1' }}-${{ env.BASE_SHA }}-${{ env.PR_SHA }}
+          key: depends-${{ runner.os }}-xcode${{ github.event.inputs.xcode || '27.1' }}-${{ env.BASE_REF }}-${{ env.BASE_SHA }}-${{ env.PR_SHA }}
           restore-keys: |
-            depends-${{ runner.os }}-xcode${{ github.event.inputs.xcode || '27.1' }}-
-
+            depends-${{ runner.os }}-xcode${{ github.event.inputs.xcode || '27.1' }}-${{ env.BASE_REF }}-${{ env.BASE_SHA }}-
+            depends-${{ runner.os }}-xcode${{ github.event.inputs.xcode || '27.1' }}-${{ env.BASE_REF }}-
       - name: Build tools and dependencies
         run: |
           set -euo pipefail
