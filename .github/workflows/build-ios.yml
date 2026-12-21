@@ -50,7 +50,11 @@ jobs:
           echo "BASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
           git fetch origin "pull/${PR}/head:pr"
           echo "PR_SHA=$(git rev-parse pr)" >> "$GITHUB_ENV"
-          if [ -n "$PR_COMMITS" ]; then
+          if [ "$PR_COMMITS" = "none" ]; then
+            # the branch is too far back for the PR to apply; the scene port
+            # step below reproduces the same change against its older shape
+            echo "taking nothing from the PR"
+          elif [ -n "$PR_COMMITS" ]; then
             # merging the PR into a release branch would drag in all of master's
             # divergence, so take only the commits that matter
             git cherry-pick $PR_COMMITS
@@ -58,6 +62,15 @@ jobs:
             git merge --no-edit pr
           fi
           git log --oneline -8
+
+      - name: Port the UIScene lifecycle when the branch predates it
+        run: |
+          set -euo pipefail
+          if grep -q initWithWindowScene kodi/xbmc/platform/darwin/ios/XBMCController.mm; then
+            echo "this branch already adopts the scene lifecycle, nothing to port"
+          else
+            python3 "$GITHUB_WORKSPACE/tools/apply_ios_scene_port.py" "$GITHUB_WORKSPACE/kodi"
+          fi
 
       - name: Apply the window-size changes
         run: |
@@ -180,7 +193,9 @@ jobs:
             echo "## What this is"
             echo
             echo "- upstream \`xbmc/xbmc\` branch \`$BASE_REF\` at \`$BASE_SHA\`"
-            if [ -n "$PR_COMMITS" ]; then
+            if [ "$PR_COMMITS" = "none" ]; then
+              echo "- UIScene lifecycle hand-ported onto this branch, which predates upstream PR #$PR"
+            elif [ -n "$PR_COMMITS" ]; then
               echo "- cherry-picked from upstream PR #$PR (UIScene lifecycle): \`$PR_COMMITS\`"
             else
               echo "- merged upstream PR #$PR (adopt the UIScene lifecycle), head \`$PR_SHA\`"
