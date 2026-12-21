@@ -7,6 +7,9 @@ on:
         default: "Piers"
       pr:
         default: "30958"
+      commits:
+        description: "explicit commits to cherry-pick; empty means every commit of the PR"
+        default: ""
 jobs:
   probe:
     runs-on: ubuntu-latest
@@ -42,7 +45,10 @@ jobs:
           echo "::endgroup::"
           echo "::group::cherry-pick attempt"
           set +e
-          git cherry-pick $(git rev-list --reverse $(git merge-base pr master_ref)..pr)
+          COMMITS="${{ github.event.inputs.commits }}"
+          [ -n "$COMMITS" ] || COMMITS="$(git rev-list --reverse "$(git merge-base pr master_ref)"..pr)"
+          echo "cherry-picking: $COMMITS"
+          git cherry-pick $COMMITS
           rc=$?
           set -e
           if [ $rc -eq 0 ]; then
