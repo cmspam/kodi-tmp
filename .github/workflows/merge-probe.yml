@@ -1,0 +1,55 @@
+name: merge-probe
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: "upstream branch to test the PR against"
+        default: "Piers"
+      pr:
+        default: "30958"
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Try merging the PR into the branch
+        env:
+          BASE_REF: ${{ github.event.inputs.base_ref || 'Piers' }}
+          PR: ${{ github.event.inputs.pr || '30958' }}
+        run: |
+          set -eux
+          git clone --filter=blob:none --branch "$BASE_REF" https://github.com/xbmc/xbmc kodi
+          cd kodi
+          git config user.name ci; git config user.email ci@users.noreply.github.com
+          git fetch origin "pull/${PR}/head:pr" "master:master_ref"
+          echo "::group::branch points"
+          echo "base      : $(git rev-parse HEAD)"
+          echo "pr head   : $(git rev-parse pr)"
+          echo "merge base of PR and this branch: $(git merge-base pr HEAD)"
+          echo "::endgroup::"
+          echo "::group::PR commits"
+          git log --oneline $(git merge-base pr master_ref)..pr
+          echo "::endgroup::"
+          echo "::group::straight merge attempt"
+          if git merge --no-commit --no-ff pr; then
+            echo "MERGE: clean"
+            git merge --abort || git reset --hard
+          else
+            echo "MERGE: conflicts"
+            git diff --name-only --diff-filter=U
+            git merge --abort || git reset --hard
+          fi
+          echo "::endgroup::"
+          echo "::group::cherry-pick attempt"
+          set +e
+          git cherry-pick $(git rev-list --reverse $(git merge-base pr master_ref)..pr)
+          rc=$?
+          set -e
+          if [ $rc -eq 0 ]; then
+            echo "CHERRY-PICK: clean"
+          else
+            echo "CHERRY-PICK: conflicts"
+            git diff --name-only --diff-filter=U
+            git cherry-pick --abort || true
+          fi
+          echo "::endgroup::"
