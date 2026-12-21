@@ -126,13 +126,20 @@ edit(
 - (void)windowSizeDidChange
 {
   // The window keeps its scene, but that scene's screen changes when the window
-  // moves between the device's displays, and the scale changes with it.
+  // moves between the device's displays, and the scale can change with it, on
+  // the same screen object. Follow the scale itself rather than the identity of
+  // the screen, and ask for a drawable at the new scale when it moves.
   UIScreen* screen = self.view.window.windowScene.screen;
   if (!screen)
     screen = m_glView.currentScreen;
-  if (screen != m_glView.currentScreen)
+  const CGFloat wantedScale = [m_glView getScreenScale:screen];
+  if (screen != m_glView.currentScreen || m_glView.layer.contentsScale != wantedScale)
+  {
     [m_glView setScreen:screen withFrameBufferResize:NO];
-  screenScale = [m_glView getScreenScale:screen];
+    m_glView.framebufferResizeRequested = YES;
+    [m_glView setNeedsLayout];
+  }
+  screenScale = wantedScale;
 
   const CGSize newSize = [self getScreenSize];
   if (newSize.width <= 0 || newSize.height <= 0)
