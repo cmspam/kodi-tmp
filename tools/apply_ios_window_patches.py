@@ -112,6 +112,17 @@ edit(
                       }];
 }
 //--------------------------------------------------------------
+- (void)viewDidLayoutSubviews
+{
+  [super viewDidLayoutSubviews];
+
+  // Whichever callback the system used to change the window, it ends in a
+  // layout pass, so this is the one place that catches every path: folding,
+  // moving between the displays, and dragging the divider of a shared screen.
+  // It costs a size comparison when nothing has moved.
+  [self windowSizeDidChange];
+}
+//--------------------------------------------------------------
 - (void)windowSizeDidChange
 {
   // The window keeps its scene, but that scene's screen changes when the window
@@ -123,19 +134,26 @@ edit(
     [m_glView setScreen:screen withFrameBufferResize:NO];
   screenScale = [m_glView getScreenScale:screen];
 
-  // Measure a settled layout rather than the transition's target, so the
-  // drawable has been rebuilt before Kodi is told the new size.
-  [self.view layoutIfNeeded];
-
   const CGSize newSize = [self getScreenSize];
+  if (newSize.width <= 0 || newSize.height <= 0)
+    return;
+  if (CGSizeEqualToSize(newSize, m_lastWindowSize))
+    return;
+
+  // Before Kodi is up there is nothing to tell, and startup reads the size for
+  // itself. Leave the remembered size alone so the first real change still
+  // counts as one.
+  CWinSystemIOS* winSystem = dynamic_cast<CWinSystemIOS*>(CServiceBroker::GetWinSystem());
+  if (!winSystem)
+    return;
+
+  m_lastWindowSize = newSize;
   [self setGUIInsetsFromMainThread:YES];
 
   CLog::Log(LOGDEBUG, "XBMCController: window size is now {:.0f} x {:.0f}", newSize.width,
             newSize.height);
 
-  CWinSystemIOS* winSystem = dynamic_cast<CWinSystemIOS*>(CServiceBroker::GetWinSystem());
-  if (winSystem)
-    winSystem->OnWindowSizeChanged(newSize.width, newSize.height);
+  winSystem->OnWindowSizeChanged(newSize.width, newSize.height);
 }
 //--------------------------------------------------------------
 - (void)onXbmcAlive
@@ -208,6 +226,42 @@ edit(
     [g_xbmcController enterBackground];
   }
 }""",
+)
+
+print("4c. the size the controller last reported, and a way in from the scene")
+edit(
+    IOS + "XBMCController.h",
+    """  bool nativeKeyboardActive;
+}""",
+    """  bool nativeKeyboardActive;
+
+  CGSize m_lastWindowSize;
+}""",
+)
+edit(
+    IOS + "XBMCController.h",
+    "- (void) enterForeground;",
+    """- (void) enterForeground;
+- (void) windowSizeDidChange;""",
+)
+
+print("4d. the scene reports geometry changes too")
+# The scene delegate hears about geometry directly, which does not depend on
+# the window reaching a view controller transition at all.
+edit(
+    IOS + "XBMCApplication.mm",
+    """- (void)sceneDidBecomeActive:(UIScene*)scene""",
+    """- (void)windowScene:(UIWindowScene*)windowScene
+    didUpdateCoordinateSpace:(id<UICoordinateSpace>)previousCoordinateSpace
+        interfaceOrientation:(UIInterfaceOrientation)previousInterfaceOrientation
+             traitCollection:(UITraitCollection*)previousTraitCollection
+{
+  PRINT_SIGNATURE();
+
+  [g_xbmcController windowSizeDidChange];
+}
+
+- (void)sceneDidBecomeActive:(UIScene*)scene""",
 )
 
 print("5. the windowing system entry point")

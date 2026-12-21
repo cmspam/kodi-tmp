@@ -7,22 +7,25 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 15
     steps:
-      - name: Environment
+      - name: Read the UIKit headers that matter here
         run: |
-          sw_vers
-          echo "cores: $(sysctl -n hw.ncpu)  mem: $(sysctl -n hw.memsize)"
-          df -h /
-          echo "--- xcodes ---"
-          ls /Applications | grep -i xcode
-          echo "--- default ---"
-          xcodebuild -version
-          echo "--- sdks ---"
-          xcodebuild -showsdks | sed -n '1,60p'
-          echo "--- after selecting 27.1 ---"
-          sudo xcode-select -s /Applications/Xcode_27.1.app
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          xcrun --sdk iphoneos --show-sdk-path
-          echo "--- tools ---"
-          which ibtool actool plutil codesign xcrun ccache || true
-          java -version 2>&1 | head -2 || true
+          set -euo pipefail
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          echo "SDK: $SDK"
+          echo "SDK version: $(xcrun --sdk iphoneos --show-sdk-version)"
+          H="$SDK/System/Library/Frameworks/UIKit.framework/Headers"
+
+          echo "=============== UIWindowSceneDelegate, in full ==============="
+          awk '/@protocol UIWindowSceneDelegate/,/@end/' "$H/UIWindowScene.h"
+
+          echo "=============== anything about geometry ==============="
+          grep -rn "Geometry" "$H/UIWindowScene.h" | head -40
+
+          echo "=============== fold, hinge and reserved regions ==============="
+          grep -rln "ReservedRegion\|UIHinge\|reservedRegions\|UIArrangement" "$H" || echo "(no such headers)"
+          grep -rn "reservedRegions\|UIReservedRegion\|typedef NS_ENUM.*ReservedRegion" "$H" | head -20 || true
+          grep -rn "@interface UIHinge\|UIHingeInteraction\|hingeAngle" "$H" | head -20 || true
+
+          echo "=============== scene activation state ==============="
+          awk '/UISceneActivationState/,/UISceneActivationStateBackground/' "$H/UIScene.h" | head -20
