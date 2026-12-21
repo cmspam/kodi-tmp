@@ -18,7 +18,7 @@ jobs:
           PR: ${{ github.event.inputs.pr || '30958' }}
         run: |
           set -eux
-          git clone --filter=blob:none --branch "$BASE_REF" https://github.com/xbmc/xbmc kodi
+          git clone --branch "$BASE_REF" https://github.com/xbmc/xbmc kodi
           cd kodi
           git config user.name ci; git config user.email ci@users.noreply.github.com
           git fetch origin "pull/${PR}/head:pr" "master:master_ref"
