@@ -77,6 +77,17 @@ bump(
     "6b8797e7240ab4d4c27c9dc64243b76bcf2287f34174572a8a9d738f1f4f0cc4",
 )
 
+# harfbuzz 8.3.0 calls sincosf, a GNU extension that Apple spells __sincosf.
+bump(
+    "harfbuzz",
+    "8.3.0",
+    "15.2.0",
+    "SHA512=6b8753c0b55d34a1a46a64466b9b0de8bc4748c42b29fa9463616a5f48db08ce"
+    "b4a80cce416e10861778b98dc96d0638d9dd8d7204e404662154f419f3f61f21",
+    "SHA512=8fc95eef4bd90768532f481f0ec9a0a90a7f1fefecb28965ec4f9f1018df0c17"
+    "5403cc7e9fa2ae0626123c8b0193414b4d31f7ce5628cb073b3ee00c780074ff",
+)
+
 # zlib 1.2.x takes the classic Mac OS branch of zutil.h, because the modern SDK
 # defines TARGET_OS_MAC, and that branch defines fdopen to NULL, which breaks
 # the SDK's own declaration of it. Defining the name first leaves zlib's
