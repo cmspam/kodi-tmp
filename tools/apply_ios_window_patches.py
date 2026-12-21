@@ -256,6 +256,7 @@ edit(
     """- (void)sceneDidBecomeActive:(UIScene*)scene""",
     """- (void)windowScene:(UIWindowScene*)windowScene
     didUpdateEffectiveGeometry:(UIWindowSceneGeometry*)previousEffectiveGeometry
+    API_AVAILABLE(ios(26.0))
 {
   PRINT_SIGNATURE();
 
