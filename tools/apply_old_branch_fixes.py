@@ -32,3 +32,26 @@ if zlib_makefile.exists():
         print("  skip: native zlib is new enough")
 else:
     print("  skip: no native zlib recipe on this branch")
+
+# libpng 1.6.37 reads TARGET_OS_MAC as classic Mac OS too, and reaches for
+# <fp.h>, which no modern SDK ships. The header skips it when math.h is already
+# in, so say so and make it true. Appending leaves the depends include paths in
+# place, whether they arrive through this variable or through CFLAGS.
+png_makefile = root / "tools/depends/native/libpng/Makefile"
+if png_makefile.exists():
+    text = png_makefile.read_text()
+    if "VERSION=1.6." in text:
+        anchor = "          ./configure --prefix=$(PREFIX)"
+        if text.count(anchor) != 1:
+            sys.exit(f"libpng configure anchor found {text.count(anchor)}x, expected 1")
+        fixed = (
+            '          CPPFLAGS="$$CPPFLAGS -include math.h -D__MATH_H__" '
+            "./configure --prefix=$(PREFIX)"
+        )
+        png_makefile.write_text(text.replace(anchor, fixed, 1))
+        version = next(l for l in text.splitlines() if l.startswith("VERSION="))
+        print(f"  patched: native libpng ({version}) away from <fp.h>")
+    else:
+        print("  skip: native libpng is new enough")
+else:
+    print("  skip: no native libpng recipe on this branch")
