@@ -1,0 +1,28 @@
+name: probe
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - name: Environment
+        run: |
+          sw_vers
+          echo "cores: $(sysctl -n hw.ncpu)  mem: $(sysctl -n hw.memsize)"
+          df -h /
+          echo "--- xcodes ---"
+          ls /Applications | grep -i xcode
+          echo "--- default ---"
+          xcodebuild -version
+          echo "--- sdks ---"
+          xcodebuild -showsdks | sed -n '1,60p'
+          echo "--- after selecting 27.1 ---"
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
+          echo "--- tools ---"
+          which ibtool actool plutil codesign xcrun ccache || true
+          java -version 2>&1 | head -2 || true
