@@ -1,33 +1,43 @@
 name: probe
 on:
   workflow_dispatch:
-
 jobs:
   probe:
     runs-on: xcode-27
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
-      - name: Read what the system reserves in a window
+      - name: Read the SDK on sizing, screens and scene geometry
         run: |
-          set -euo pipefail
-          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          set +e
+          sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer 2>/dev/null
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          H="$SDK/System/Library/Frameworks/UIKit.framework/Headers"
+          U="$SDK/System/Library/Frameworks/UIKit.framework/Headers"
+          echo "SDK $SDK  version $(xcrun --sdk iphoneos --show-sdk-version)"
 
-          for f in UISceneWindowingControlStyle.h UIViewReservedRegion.h UISceneWindowingBehaviors.h UIWindowSceneGeometry.h; do
-            echo "=============== $f ==============="
-            if [ -f "$H/$f" ]; then
-              grep -vE "^\s*//\s*$|^\s*$" "$H/$f" | head -120
-            else
-              echo "(not present)"
-            fi
-          done
+          echo "=============== UIWindowSceneGeometry.h (full) ==============="
+          cat "$U/UIWindowSceneGeometry.h"
 
-          echo "=============== reservedRegions on UIView ==============="
-          grep -n -B12 -A4 "reservedRegionsOfKind" "$H/UIView.h" | head -60
+          echo "=============== UIWindowScene.h: geometry, screen, coordinate space ==============="
+          grep -n -B6 -A4 "effectiveGeometry\|@property.*screen\|coordinateSpace\|sizeRestrictions\|requestGeometryUpdate" "$U/UIWindowScene.h"
 
-          echo "=============== anything naming window controls ==============="
-          grep -rn "windowingControlStyle\|WindowingControl\|windowControl" "$H" | head -30
+          echo "=============== UIScreen.h: what is deprecated and what replaces it ==============="
+          grep -n -B8 -A3 "API_DEPRECATED\|DEPRECATED_MSG" "$U/UIScreen.h"
 
-          echo "=============== safe area and reserved regions together ==============="
-          grep -rn "reserved" "$H/UIView.h" "$H/UIWindowScene.h" "$H/UIScene.h" | head -30
+          echo "=============== UIScreen.h: bounds, nativeBounds, currentMode, scale ==============="
+          grep -n -B10 -A3 "@property.*bounds\|currentMode\|preferredMode\|nativeScale\|@property.*scale" "$U/UIScreen.h"
+
+          echo "=============== everything UIKit deprecates at ios 26 or 27 ==============="
+          grep -rn "API_DEPRECATED" "$U" | grep -E "ios\([0-9.]+, *2[67]\.[0-9]" | sed 's/^.*Headers\///'
+
+          echo "=============== UIView.h: safe area and reserved regions ==============="
+          grep -n -B10 -A6 "safeAreaInsets\|safeAreaLayoutGuide\|reservedRegionsOfKind" "$U/UIView.h"
+
+          echo "=============== UIScene.h / delegate: size and geometry callbacks ==============="
+          grep -rn -B8 -A6 "didUpdateEffectiveGeometry\|willUpdateGeometry\|didUpdateCoordinateSpace" "$U/UISceneDelegate.h" "$U/UIWindowSceneDelegate.h" "$U/UIScene.h" 2>/dev/null
+
+          echo "=============== traits: displayScale, size classes, what to watch ==============="
+          grep -n -B4 -A3 "displayScale\|registerForTraitChanges\|UITraitChangeObservable" "$U/UITraitCollection.h" | head -80
+
+          echo "=============== CAEAGLLayer: how the drawable size is decided ==============="
+          cat "$SDK/System/Library/Frameworks/QuartzCore.framework/Headers/CAEAGLLayer.h"
+          grep -n -B6 -A6 "contentsScale\|drawableProperties" "$SDK/System/Library/Frameworks/QuartzCore.framework/Headers/CALayer.h" | head -60
